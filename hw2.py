@@ -60,7 +60,7 @@ class SarcasmDataset(Dataset):
             raise KeyError("Label not found in example: expected one of 'is_sarcastic', 'is sarcastic', or 'label'.")
 
         text = str(example.get('headline', example.get('text', '')))
-        
+                
         # tokenize / encode
         encoding = self.tokenizer(
             text,
@@ -74,9 +74,8 @@ class SarcasmDataset(Dataset):
         input_ids = encoding['input_ids'].view(-1)
         attention_mask = encoding['attention_mask'].view(-1)
 
-        # label as (1,) tensor
-        label_tensor = torch.tensor([label], dtype=torch.long)
-
+        label_tensor = torch.tensor(label, dtype=torch.long)
+        
         return {
             'input_ids': input_ids,
             'attention_mask': attention_mask,
@@ -142,8 +141,6 @@ def train_loop(
     model.to(device)
     model.train()
     
-    loss_history = []
-
     loss_steps: List[float] = []
     val_losses: List[float] = []
     
@@ -173,19 +170,27 @@ def train_loop(
             loss.backward()
             
             # Optimizer step
+            if max_grad_norm is not None:
+                torch.nn.utils.clip_grad_norm_(model.parameters(), max_grad_norm)
             optimizer.step()
 
             # Accumulate
             loss_val = float(loss.item())
+            if not np.isfinite(loss_val):
+                raise RuntimeError(f"Non-finite loss detected: {loss_val}")
             loss_steps.append(loss_val)
             epoch_loss += loss_val
             num_batches += 1
                
-        avg_epoch_loss = epoch_loss / num_batches if num_batches > 0 else 0.0
+        # compute average loss for the epoch (guard against zero batches)
+        if num_batches == 0:
+            avg_epoch_loss = float('nan')
+        else:
+            avg_epoch_loss = epoch_loss / num_batches
         print(f"Epoch {epoch+1}/{epochs} - Loss: {avg_epoch_loss:.4f}")
         val_losses.append(avg_epoch_loss)
         
-    return loss_history, val_losses
+    return val_losses
 
 # --- Main Execution ---
 if __name__ == "__main__":
